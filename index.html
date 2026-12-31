@@ -5,11 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex">
-  <!-- Only our own files and Apple's sign-in button may run here, and the page may only talk to our backend. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://appleid.cdn-apple.com; style-src 'self'; connect-src https://*.supabase.co https://appleid.apple.com; frame-src https://appleid.apple.com; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <!-- Only our own files may run here, and the page may only talk to our backend. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://*.supabase.co; img-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Connect an AI - Paired Workout</title>
   <link rel="stylesheet" href="style.css">
-  <script src="https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js" defer></script>
   <script src="page.js" type="module"></script>
 </head>
 <body>

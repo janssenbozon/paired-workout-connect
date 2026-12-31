@@ -1,12 +1,12 @@
 // The page where someone says yes or no to an AI, and can disconnect it later.
 //
-// The sign-in lives only in this script's memory. Closing the page forgets it, and it is separate from the sign-in on
+// The sign-in itself lives only in this script's memory. Closing the page forgets it, and it is separate from the sign-in on
 // the phone, so nothing here can sign the phone out.
 
 import { config } from "./config.js";
-import { explain, isSafeToFollow, whoIsAt } from "./rules.js";
+import { appleAddress, explain, isSafeToFollow, whoIsAt } from "./rules.js";
 
-const request = new URLSearchParams(location.search).get("authorization_id");
+let request = new URLSearchParams(location.search).get("authorization_id");
 const $ = (id) => document.getElementById(id);
 let token = null;
 
@@ -48,6 +48,12 @@ function list(title, items) {
   return [element("h2", title), made];
 }
 
+function complain(error) {
+  if (!(error instanceof Problem)) console.error(error);
+  $("problem").textContent = error instanceof Problem ? error.message : explain();
+  $("problem").hidden = false;
+}
+
 /** A button that can't be pressed twice, and that says so when something goes wrong. */
 function button(text, action, className) {
   const made = element("button", text, className);
@@ -58,9 +64,7 @@ function button(text, action, className) {
     try {
       await action();
     } catch (error) {
-      if (!(error instanceof Problem)) console.error(error);
-      $("problem").textContent = error instanceof Problem ? error.message : explain();
-      $("problem").hidden = false;
+      complain(error);
     }
     all.forEach((one) => one.disabled = false);
   };
@@ -75,28 +79,46 @@ function show(title, body = [], buttons = []) {
 
 // The steps ------------------------------------------------------------------------------------------------------------
 
+// Signing in is a trip to Apple's own page and back, in the same tab. A pop-up would be neater, but iPhones often block
+// those, and then nobody gets in.
+
+/** Leaves for Apple. What we need when we're back waits in this tab's own storage, like a coat check ticket. */
 async function signIn() {
-  if (!globalThis.AppleID) throw new Problem("Apple's sign-in didn't load. Turn off content blockers for this page and reload it.");
   // The same trick as in the app: Apple signs a fingerprint of a random word, and Supabase gets the word itself. A note
   // that was stolen from another sign-in has the wrong fingerprint.
-  const word = crypto.randomUUID() + crypto.randomUUID();
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(word));
+  const trip = { word: random(), state: random(), request };
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(trip.word));
   const fingerprint = [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  let note;
   try {
-    AppleID.auth.init({
-      clientId: config.appleServicesId,
-      redirectURI: location.origin + location.pathname,
-      usePopup: true,
-      nonce: fingerprint,
-    });
-    note = (await AppleID.auth.signIn()).authorization.id_token;
-  } catch (error) {
-    if (["popup_closed_by_user", "user_cancelled_authorize"].includes(error?.error)) return;
-    console.error(error);
-    throw new Problem("Apple couldn't sign you in. Try again.");
+    sessionStorage.setItem(ticket, JSON.stringify(trip));
+  } catch {
+    throw new Problem("Your browser blocks storage for this page. Allow cookies and try again.");
   }
-  token = (await supabase("POST", "/token?grant_type=id_token", { provider: "apple", id_token: note, nonce: word })).access_token;
+  location.assign(appleAddress(config.appleServicesId, location.origin + location.pathname, trip.state, fingerprint));
+}
+
+const ticket = "trip-to-apple";
+const random = () => crypto.randomUUID() + crypto.randomUUID();
+
+/** Picks up what Apple put behind the # in the address, or gives null if we aren't coming back from Apple. */
+function backFromApple() {
+  if (!location.hash) return null;
+  const answer = new URLSearchParams(location.hash.slice(1));
+  const trip = JSON.parse(sessionStorage.getItem(ticket) ?? "null");
+  // The ticket works once, and Apple's note doesn't stay in the address or the history.
+  sessionStorage.removeItem(ticket);
+  request = trip?.request ?? request;
+  history.replaceState(null, "", location.pathname + (request ? `?authorization_id=${encodeURIComponent(request)}` : ""));
+  return { answer, trip };
+}
+
+async function finishSignIn({ answer, trip }) {
+  // Without this check, someone could send you a link that signs you in as them.
+  if (!trip || answer.get("state") !== trip.state) throw new Problem("The sign-in got interrupted. Try again.");
+  if (answer.get("error") === "user_cancelled_authorize") return welcome();
+  const note = answer.get("id_token");
+  if (!note) throw new Problem("Apple couldn't sign you in. Try again.");
+  token = (await supabase("POST", "/token?grant_type=id_token", { provider: "apple", id_token: note, nonce: trip.word })).access_token;
   await (request ? askForApproval() : showConnections());
 }
 
@@ -146,13 +168,29 @@ async function showConnections() {
   show("Connected AIs", rows.length ? rows : [element("p", "No AI can read your workouts.")]);
 }
 
-// Another site could put this page in an invisible frame and trick someone into pressing Allow. So it refuses to be framed.
-if (window.top !== window.self) {
-  show("Open this page in its own window");
-} else {
+function welcome() {
   show(request ? "Connect an AI" : "Manage connected AIs", [
     element("p", request
       ? "An AI is asking to read your workouts. Sign in with the Apple Account you use in the app, and you'll see who it is before you decide."
       : "Sign in with the Apple Account you use in the app to see which AIs can read your workouts."),
   ], [button("Sign in with Apple", signIn, "main")]);
 }
+
+// Another site could put this page in an invisible frame and trick someone into pressing Allow. So it refuses to be framed.
+if (window.top !== window.self) {
+  show("Open this page in its own window");
+} else {
+  const back = backFromApple();
+  if (back) {
+    // The page says "One moment" while this runs.
+    finishSignIn(back).catch((error) => {
+      welcome();
+      complain(error);
+    });
+  } else {
+    welcome();
+  }
+}
+
+// Going back from Apple can show this page exactly as it was left, with its button still switched off.
+addEventListener("pageshow", (event) => event.persisted && location.reload());

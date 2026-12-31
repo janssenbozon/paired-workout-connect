@@ -24,6 +24,20 @@ export function isSafeToFollow(link) {
   }
 }
 
+/** Apple's sign-in page. It may put its answer in the address only because we don't ask for a name or an email. */
+export function appleAddress(servicesId, comeBackTo, state, fingerprint) {
+  const url = new URL("https://appleid.apple.com/auth/authorize");
+  const details = {
+    client_id: servicesId, redirect_uri: comeBackTo, response_type: "code id_token",
+    // After the #, where only the browser sees it. It is never sent to the web host.
+    response_mode: "fragment",
+    state, nonce: fingerprint,
+  };
+  // Apple wants %20 for a space, not the + that URLSearchParams would write.
+  url.search = Object.entries(details).map(([name, value]) => `${name}=${encodeURIComponent(value)}`).join("&");
+  return url.href;
+}
+
 /** Supabase's reasons, in words a person can use. */
 export function explain(status, reason) {
   if (reason === "signup_disabled" || reason === "user_not_found") {
